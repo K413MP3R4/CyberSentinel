@@ -1,0 +1,21 @@
+version: "3.9"
+
+services:
+  cybersentinel:
+    build: .
+    container_name: cybersentinel
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./cybersentinel.db:/app/cybersentinel.db
+      - ./sample_logs:/app/sample_logs:ro
+    environment:
+      - LOG_FILE_PATH=sample_logs/auth.log
+      - DISCORD_WEBHOOK_URL=${DISCORD_WEBHOOK_URL:-}
+      - DEBUG=false
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import httpx; httpx.get('http://localhost:8000/health/')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

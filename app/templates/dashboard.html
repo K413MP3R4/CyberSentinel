@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CyberSentinel — Dashboard</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>tailwind.config = { darkMode: 'class' }</script>
+  <style>
+    body { background: #0f172a; color: #e2e8f0; font-family: 'Segoe UI', sans-serif; }
+    .badge-critical { background:#7f1d1d; color:#fca5a5; }
+    .badge-high     { background:#7c2d12; color:#fdba74; }
+    .badge-medium   { background:#78350f; color:#fde68a; }
+    .badge-low      { background:#1e3a5f; color:#93c5fd; }
+    .badge-new      { background:#1e3a5f; color:#93c5fd; }
+    .badge-reviewed { background:#14532d; color:#86efac; }
+    .badge-ignored  { background:#1e1e2e; color:#6b7280; }
+  </style>
+</head>
+<body class="min-h-screen p-6">
+
+  <!-- Header -->
+  <div class="flex items-center justify-between mb-8">
+    <div>
+      <h1 class="text-3xl font-bold text-cyan-400">&#x1F6E1; CyberSentinel</h1>
+      <p class="text-slate-400 text-sm mt-1">Defensive IDS/SIEM — Log Monitoring Dashboard</p>
+    </div>
+    <div class="flex gap-3">
+      <button onclick="runAnalysis()" class="bg-cyan-700 hover:bg-cyan-600 text-white px-4 py-2 rounded-lg text-sm font-medium">
+        &#x25B6; Run Analysis
+      </button>
+      <button onclick="loadAll()" class="bg-slate-700 hover:bg-slate-600 text-white px-4 py-2 rounded-lg text-sm font-medium">
+        &#x21BB; Refresh
+      </button>
+    </div>
+  </div>
+
+  <!-- Stats cards -->
+  <div id="stats-grid" class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8"></div>
+
+  <!-- Filter bar -->
+  <div class="flex gap-3 mb-4 flex-wrap">
+    <span class="text-slate-400 text-sm self-center">Filter:</span>
+    <button onclick="setFilter('')"       class="filter-btn px-3 py-1 rounded-full text-xs bg-slate-700 hover:bg-slate-600">All</button>
+    <button onclick="setFilter('critical')" class="filter-btn px-3 py-1 rounded-full text-xs badge-critical">Critical</button>
+    <button onclick="setFilter('high')"     class="filter-btn px-3 py-1 rounded-full text-xs badge-high">High</button>
+    <button onclick="setFilter('medium')"   class="filter-btn px-3 py-1 rounded-full text-xs badge-medium">Medium</button>
+    <button onclick="setFilter('low')"      class="filter-btn px-3 py-1 rounded-full text-xs badge-low">Low</button>
+    <button onclick="setFilter('','new')"      class="filter-btn px-3 py-1 rounded-full text-xs badge-new">New</button>
+    <button onclick="setFilter('','reviewed')" class="filter-btn px-3 py-1 rounded-full text-xs badge-reviewed">Reviewed</button>
+    <button onclick="setFilter('','ignored')"  class="filter-btn px-3 py-1 rounded-full text-xs badge-ignored">Ignored</button>
+  </div>
+
+  <!-- Alert count -->
+  <p id="alert-count" class="text-slate-500 text-sm mb-3"></p>
+
+  <!-- Alert table -->
+  <div class="overflow-x-auto rounded-xl border border-slate-700">
+    <table class="w-full text-sm">
+      <thead class="bg-slate-800 text-slate-400 uppercase text-xs">
+        <tr>
+          <th class="px-4 py-3 text-left">Level</th>
+          <th class="px-4 py-3 text-left">Title</th>
+          <th class="px-4 py-3 text-left">Type</th>
+          <th class="px-4 py-3 text-left">Source IP</th>
+          <th class="px-4 py-3 text-left">Time</th>
+          <th class="px-4 py-3 text-left">Status</th>
+          <th class="px-4 py-3 text-left">Actions</th>
+        </tr>
+      </thead>
+      <tbody id="alert-tbody" class="divide-y divide-slate-800"></tbody>
+    </table>
+  </div>
+
+  <!-- Detail modal -->
+  <div id="modal" class="hidden fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
+    <div class="bg-slate-800 rounded-2xl p-6 max-w-2xl w-full border border-slate-600">
+      <div class="flex justify-between mb-4">
+        <h2 id="modal-title" class="text-lg font-semibold text-cyan-400"></h2>
+        <button onclick="closeModal()" class="text-slate-400 hover:text-white">&#x2715;</button>
+      </div>
+      <p id="modal-desc" class="text-slate-300 mb-4 text-sm"></p>
+      <pre id="modal-raw" class="bg-slate-900 rounded-lg p-3 text-xs text-slate-400 overflow-x-auto whitespace-pre-wrap"></pre>
+    </div>
+  </div>
+
+  <div id="toast" class="fixed bottom-6 right-6 hidden bg-cyan-700 text-white px-4 py-2 rounded-lg text-sm shadow-lg"></div>
+
+<script>
+  let currentLevel = '', currentStatus = '';
+
+  async function api(path, method='GET') {
+    const res = await fetch(path, { method });
+    return res.ok ? res.json() : null;
+  }
+
+  function badge(cls, text) {
+    return `<span class="px-2 py-0.5 rounded-full text-xs font-semibold badge-${cls}">${text}</span>`;
+  }
+
+  async function loadStats() {
+    const s = await api('/stats/');
+    if (!s) return;
+    const cards = [
+      { label: 'Total Alerts', value: s.total, color: 'text-white' },
+      { label: 'Critical', value: s.by_level.critical || 0, color: 'text-red-400' },
+      { label: 'High', value: s.by_level.high || 0, color: 'text-orange-400' },
+      { label: 'Last Hour', value: s.recent_count_last_hour, color: 'text-cyan-400' },
+    ];
+    document.getElementById('stats-grid').innerHTML = cards.map(c =>
+      `<div class="bg-slate-800 rounded-xl p-4 border border-slate-700">
+        <p class="text-slate-400 text-xs uppercase mb-1">${c.label}</p>
+        <p class="text-3xl font-bold ${c.color}">${c.value}</p>
+      </div>`
+    ).join('');
+  }
+
+  async function loadAlerts() {
+    let url = '/alerts/?limit=200';
+    if (currentLevel) url += `&level=${currentLevel}`;
+    if (currentStatus) url += `&status=${currentStatus}`;
+    const alerts = await api(url);
+    if (!alerts) return;
+    document.getElementById('alert-count').textContent = `${alerts.length} alert(s) displayed`;
+    const tbody = document.getElementById('alert-tbody');
+    if (!alerts.length) {
+      tbody.innerHTML = '<tr><td colspan="7" class="text-center py-10 text-slate-500">No alerts</td></tr>';
+      return;
+    }
+    tbody.innerHTML = alerts.map(a => `
+      <tr class="hover:bg-slate-800/60 cursor-pointer" onclick="showDetail(${JSON.stringify(a).replace(/"/g,'&quot;')})">
+        <td class="px-4 py-3">${badge(a.level, a.level.toUpperCase())}</td>
+        <td class="px-4 py-3 font-medium text-slate-200 max-w-xs truncate">${a.title}</td>
+        <td class="px-4 py-3 text-slate-400">${a.event_type}</td>
+        <td class="px-4 py-3 text-slate-400 font-mono text-xs">${a.source_ip || '—'}</td>
+        <td class="px-4 py-3 text-slate-400 text-xs">${new Date(a.timestamp).toLocaleString()}</td>
+        <td class="px-4 py-3">${badge(a.status, a.status)}</td>
+        <td class="px-4 py-3" onclick="event.stopPropagation()">
+          <div class="flex gap-2">
+            <button onclick="action(${a.id},'review')" class="text-xs bg-green-800 hover:bg-green-700 px-2 py-1 rounded">Review</button>
+            <button onclick="action(${a.id},'ignore')" class="text-xs bg-slate-700 hover:bg-slate-600 px-2 py-1 rounded">Ignore</button>
+          </div>
+        </td>
+      </tr>
+    `).join('');
+  }
+
+  async function action(id, type) {
+    await api(`/alerts/${id}/${type}`, 'POST');
+    toast(`Alert #${id} marked as ${type}d`);
+    loadAll();
+  }
+
+  async function runAnalysis() {
+    const res = await api('/alerts/analyze', 'POST');
+    if (res) toast(`Analysis complete — ${res.alerts_created} new alert(s)`);
+    loadAll();
+  }
+
+  function setFilter(level, status='') {
+    currentLevel = level;
+    currentStatus = status;
+    loadAlerts();
+  }
+
+  function showDetail(a) {
+    document.getElementById('modal-title').textContent = a.title;
+    document.getElementById('modal-desc').textContent = a.description;
+    document.getElementById('modal-raw').textContent = a.raw_line || 'No raw log line';
+    document.getElementById('modal').classList.remove('hidden');
+  }
+
+  function closeModal() {
+    document.getElementById('modal').classList.add('hidden');
+  }
+
+  function toast(msg) {
+    const t = document.getElementById('toast');
+    t.textContent = msg;
+    t.classList.remove('hidden');
+    setTimeout(() => t.classList.add('hidden'), 3000);
+  }
+
+  function loadAll() { loadStats(); loadAlerts(); }
+  loadAll();
+</script>
+</body>
+</html>
